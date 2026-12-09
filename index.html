@@ -6,6 +6,15 @@
   <title>ESP32 DHT11 Monitor & Recorder</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    .gauge-arc {
+      transition: stroke-dashoffset 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .gauge-needle {
+      transform-origin: 110px 108px;
+      transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
 
@@ -86,9 +95,9 @@
       </div>
     </div>
 
-    <!-- LIVE PREVIEW PANEL (WIFI LOKAL) -->
-    <div class="bg-gradient-to-br from-slate-900 to-slate-900/70 border border-sky-500/30 rounded-2xl p-5 space-y-4">
-      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+    <!-- LIVE PREVIEW PANEL (WIFI LOKAL + SPEEDOMETER GAUGE) -->
+    <div class="bg-gradient-to-br from-slate-900 to-slate-900/70 border border-sky-500/30 rounded-2xl p-5 space-y-5">
+      <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
           <div class="flex items-center gap-2.5">
             <h2 class="text-base font-bold text-white">Live Preview Sensor (WiFi Lokal)</h2>
@@ -97,16 +106,24 @@
             </span>
           </div>
           <p class="text-xs text-slate-400 mt-1">
-            Masukkan IP ESP32 yang tampil di layar OLED (pastikan laptop & alat di WiFi yang sama).
+            Klik <strong class="text-slate-200">Ambil IP Aktif</strong> untuk menarik IP ESP32 terbaru dari database (otomatis terhapus setelah 24 jam).
           </p>
+          <p id="ipMetaInfo" class="text-xs text-sky-400 mt-1 hidden"></p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="fetchIpBtn"
+            type="button"
+            class="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium transition"
+          >
+            Ambil IP Aktif
+          </button>
           <input
             id="espIpInput"
             type="text"
-            placeholder="Contoh: 192.168.1.45"
-            class="bg-slate-950 border border-slate-700 focus:border-sky-500 focus:outline-none rounded-lg px-3 py-1.5 text-sm font-mono w-44"
+            placeholder="192.168.x.x"
+            class="bg-slate-950 border border-slate-700 focus:border-sky-500 focus:outline-none rounded-lg px-3 py-1.5 text-sm font-mono w-40"
           />
           <button
             id="toggleLiveBtn"
@@ -118,27 +135,148 @@
         </div>
       </div>
 
-      <!-- Nilai Sensor Realtime + Tombol Simpan ke DB -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
-          <p class="text-xs uppercase tracking-wider text-slate-400">Suhu Realtime</p>
-          <p id="liveTempVal" class="text-3xl font-bold text-orange-400 mt-1">-- °C</p>
+      <!-- Speedometer Gauges + Tombol Simpan ke DB -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+        <!-- GAUGE 1: SUHU -->
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col items-center justify-between">
+          <div class="w-full flex items-center justify-between text-xs text-slate-400">
+            <span class="uppercase tracking-wider font-medium">Suhu Realtime</span>
+            <span class="font-mono text-[11px] text-slate-500">0–50 °C</span>
+          </div>
+
+          <svg viewBox="0 0 220 128" class="w-full max-w-[235px] mt-1 overflow-visible">
+            <defs>
+              <linearGradient id="tempGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="45%" stop-color="#f59e0b" />
+                <stop offset="100%" stop-color="#ef4444" />
+              </linearGradient>
+            </defs>
+
+            <!-- Track Latar -->
+            <path
+              d="M 28 108 A 82 82 0 0 1 192 108"
+              fill="none"
+              stroke="#1e293b"
+              stroke-width="14"
+              stroke-linecap="round"
+            />
+
+            <!-- Track Aktif -->
+            <path
+              id="tempGaugeArc"
+              class="gauge-arc"
+              d="M 28 108 A 82 82 0 0 1 192 108"
+              pathLength="100"
+              fill="none"
+              stroke="url(#tempGrad)"
+              stroke-width="14"
+              stroke-linecap="round"
+              stroke-dasharray="100"
+              stroke-dashoffset="100"
+            />
+
+            <!-- Garis Skala Speedometer -->
+            <g id="tempTicks"></g>
+
+            <!-- Label Min & Max -->
+            <text x="28" y="124" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">0°</text>
+            <text x="110" y="14" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">25°</text>
+            <text x="192" y="124" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">50°</text>
+
+            <!-- Jarum / Panah Speedometer (Default 0 deg = menunjuk ke kiri) -->
+            <g id="tempNeedle" class="gauge-needle" style="transform: rotate(0deg);">
+              <!-- Ujung Panah -->
+              <polygon points="110,104.5 34,108 110,111.5" fill="#fb923c" />
+              <!-- Ekor Jarum -->
+              <polygon points="110,105.5 123,108 110,110.5" fill="#9a3412" />
+            </g>
+
+            <!-- Poros Tengah Jarum -->
+            <circle cx="110" cy="108" r="7.5" fill="#0f172a" stroke="#fb923c" stroke-width="2.5" />
+            <circle cx="110" cy="108" r="2.5" fill="#fed7aa" />
+          </svg>
+
+          <p id="liveTempVal" class="text-2xl font-bold text-orange-400 tracking-tight mt-1">-- °C</p>
         </div>
 
-        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
-          <p class="text-xs uppercase tracking-wider text-slate-400">Kelembapan Realtime</p>
-          <p id="liveHumVal" class="text-3xl font-bold text-sky-400 mt-1">-- %</p>
+        <!-- GAUGE 2: KELEMBAPAN -->
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col items-center justify-between">
+          <div class="w-full flex items-center justify-between text-xs text-slate-400">
+            <span class="uppercase tracking-wider font-medium">Kelembapan Realtime</span>
+            <span class="font-mono text-[11px] text-slate-500">0–100 %</span>
+          </div>
+
+          <svg viewBox="0 0 220 128" class="w-full max-w-[235px] mt-1 overflow-visible">
+            <defs>
+              <linearGradient id="humGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#a78bfa" />
+                <stop offset="50%" stop-color="#38bdf8" />
+                <stop offset="100%" stop-color="#2dd4bf" />
+              </linearGradient>
+            </defs>
+
+            <!-- Track Latar -->
+            <path
+              d="M 28 108 A 82 82 0 0 1 192 108"
+              fill="none"
+              stroke="#1e293b"
+              stroke-width="14"
+              stroke-linecap="round"
+            />
+
+            <!-- Track Aktif -->
+            <path
+              id="humGaugeArc"
+              class="gauge-arc"
+              d="M 28 108 A 82 82 0 0 1 192 108"
+              pathLength="100"
+              fill="none"
+              stroke="url(#humGrad)"
+              stroke-width="14"
+              stroke-linecap="round"
+              stroke-dasharray="100"
+              stroke-dashoffset="100"
+            />
+
+            <!-- Garis Skala Speedometer -->
+            <g id="humTicks"></g>
+
+            <!-- Label Min & Max -->
+            <text x="28" y="124" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">0%</text>
+            <text x="110" y="14" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">50%</text>
+            <text x="192" y="124" text-anchor="middle" fill="#64748b" font-size="10" font-family="monospace">100%</text>
+
+            <!-- Jarum / Panah Speedometer -->
+            <g id="humNeedle" class="gauge-needle" style="transform: rotate(0deg);">
+              <polygon points="110,104.5 34,108 110,111.5" fill="#38bdf8" />
+              <polygon points="110,105.5 123,108 110,110.5" fill="#075985" />
+            </g>
+
+            <!-- Poros Tengah Jarum -->
+            <circle cx="110" cy="108" r="7.5" fill="#0f172a" stroke="#38bdf8" stroke-width="2.5" />
+            <circle cx="110" cy="108" r="2.5" fill="#bae6fd" />
+          </svg>
+
+          <p id="liveHumVal" class="text-2xl font-bold text-sky-400 tracking-tight mt-1">-- %</p>
         </div>
 
-        <div class="flex flex-col justify-center gap-2">
+        <!-- PANEL AKSI SIMPAN -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-5 flex flex-col justify-center gap-3">
+          <div class="text-center space-y-1">
+            <p class="text-xs uppercase tracking-wider text-slate-400 font-medium">Perekaman Manual</p>
+            <p class="text-xs text-slate-500">Simpan angka sensor saat ini ke database Supabase</p>
+          </div>
+
           <button
             id="saveToDbBtn"
             type="button"
             disabled
-            class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-semibold py-3 px-4 rounded-xl text-sm transition shadow-lg"
+            class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-semibold py-3.5 px-4 rounded-xl text-sm transition shadow-lg"
           >
             Simpan Hasil Ke Database
           </button>
+
           <p id="saveStatusMsg" class="text-xs text-center text-slate-400">
             Aktifkan Live Preview untuk mulai merekam
           </p>
@@ -146,7 +284,7 @@
       </div>
 
       <p id="liveErrorHint" class="text-xs text-amber-300/90 bg-amber-950/30 border border-amber-500/20 rounded-lg px-3 py-2 hidden">
-        Gagal menjangkau ESP32. Pastikan IP benar, satu jaringan WiFi, dan izinkan <strong>Insecure content</strong> di pengaturan situs browser (karena Vercel HTTPS mengakses IP lokal HTTP).
+        Gagal menjangkau ESP32. Pastikan laptop & alat berada di WiFi yang sama dan izinkan <strong>Insecure content</strong> di pengaturan situs browser (karena Vercel HTTPS mengakses IP lokal HTTP).
       </p>
     </div>
 
@@ -228,6 +366,51 @@
     const dashboardScreen = document.getElementById('dashboardScreen');
     const debugPanel = document.getElementById('debugPanel');
 
+    // --- HELPER SPEEDOMETER GAUGE ---
+    function renderGaugeTicks(groupId, segments = 10) {
+      const group = document.getElementById(groupId);
+      if (!group) return;
+      const cx = 110, cy = 108, rOuter = 71, rInnerMajor = 63, rInnerMinor = 66;
+      let svgHtml = '';
+
+      for (let i = 0; i <= segments; i++) {
+        const angleRad = Math.PI - (i / segments) * Math.PI; // PI (kiri) ke 0 (kanan)
+        const isMajor = i % 2 === 0;
+        const rIn = isMajor ? rInnerMajor : rInnerMinor;
+
+        const x1 = (cx + rOuter * Math.cos(angleRad)).toFixed(1);
+        const y1 = (cy - rOuter * Math.sin(angleRad)).toFixed(1);
+        const x2 = (cx + rIn * Math.cos(angleRad)).toFixed(1);
+        const y2 = (cy - rIn * Math.sin(angleRad)).toFixed(1);
+
+        svgHtml += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${isMajor ? '#64748b' : '#334155'}" stroke-width="${isMajor ? '2' : '1.2'}" stroke-linecap="round" />`;
+      }
+      group.innerHTML = svgHtml;
+    }
+
+    function updateGauge(arcId, needleId, value, min, max) {
+      const arc = document.getElementById(arcId);
+      const needle = document.getElementById(needleId);
+      if (!arc || !needle) return;
+
+      const clamped = Math.min(Math.max(value, min), max);
+      const ratio = (clamped - min) / (max - min);
+
+      arc.style.strokeDashoffset = (100 - ratio * 100).toFixed(2);
+      needle.style.transform = `rotate(${(ratio * 180).toFixed(2)}deg)`;
+    }
+
+    function resetGauges() {
+      updateGauge('tempGaugeArc', 'tempNeedle', 0, 0, 50);
+      updateGauge('humGaugeArc', 'humNeedle', 0, 0, 100);
+      document.getElementById('liveTempVal').textContent = '-- °C';
+      document.getElementById('liveHumVal').textContent = '-- %';
+    }
+
+    renderGaugeTicks('tempTicks', 10);
+    renderGaugeTicks('humTicks', 10);
+
+    // --- HELPER TANGGAL & JAM:MENIT:DETIK ---
     function formatDateTimeParts(iso) {
       const d = new Date(iso);
       const day = String(d.getDate()).padStart(2, '0');
@@ -323,6 +506,55 @@
       }, 5000);
     }
 
+    // --- AMBIL IP AKTIF TERAKHIR DARI DATABASE (< 24 JAM) ---
+    document.getElementById('fetchIpBtn').addEventListener('click', async () => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const btn = document.getElementById('fetchIpBtn');
+      const metaEl = document.getElementById('ipMetaInfo');
+
+      btn.disabled = true;
+      btn.textContent = 'Mencari IP...';
+      metaEl.classList.remove('hidden');
+      metaEl.className = 'text-xs text-slate-400 mt-1';
+      metaEl.textContent = 'Mengecek IP ESP32 terakhir di database...';
+
+      try {
+        const res = await fetch('/api/sensor?action=get_ip', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.status === 401) return showLogin('Sesi berakhir, silakan login ulang.');
+
+        const data = await res.json();
+        if (!res.ok) {
+          metaEl.className = 'text-xs text-rose-400 mt-1';
+          metaEl.textContent = `Gagal mengambil IP: ${data.error}`;
+          return;
+        }
+
+        if (!data.device) {
+          metaEl.className = 'text-xs text-amber-400 mt-1';
+          metaEl.textContent = 'Tidak ada IP aktif dalam 24 jam terakhir. Pastikan ESP32 sudah nyala & terhubung WiFi.';
+          return;
+        }
+
+        const dt = formatDateTimeParts(data.device.created_at);
+        document.getElementById('espIpInput').value = data.device.ip_address;
+        localStorage.setItem(IP_STORAGE_KEY, data.device.ip_address);
+
+        metaEl.className = 'text-xs text-emerald-400 mt-1';
+        metaEl.textContent = `IP ditemukan: ${data.device.ip_address} (tercatat ${dt.dateFull} ${dt.time})`;
+
+        if (isLiveRunning) stopLivePreview();
+        startLivePreview();
+      } catch (err) {
+        metaEl.className = 'text-xs text-rose-400 mt-1';
+        metaEl.textContent = 'Gagal menghubungi server.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Ambil IP Aktif';
+      }
+    });
+
     // --- LIVE PREVIEW LOKAL WIFI ---
     async function pollLocalEsp32() {
       const rawIp = document.getElementById('espIpInput').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
@@ -350,6 +582,10 @@
         document.getElementById('liveTempVal').textContent = `${temp.toFixed(1)} °C`;
         document.getElementById('liveHumVal').textContent = `${hum.toFixed(1)} %`;
 
+        // Gerakkan jarum & arc speedometer
+        updateGauge('tempGaugeArc', 'tempNeedle', temp, 0, 50);
+        updateGauge('humGaugeArc', 'humNeedle', hum, 0, 100);
+
         liveBadge.textContent = '● Live Lokal Aktif';
         liveBadge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-400';
         saveBtn.disabled = false;
@@ -364,7 +600,7 @@
     function startLivePreview() {
       const ipInput = document.getElementById('espIpInput').value.trim();
       if (!ipInput) {
-        alert('Masukkan alamat IP lokal ESP32 terlebih dahulu (lihat di layar OLED).');
+        alert('Klik "Ambil IP Aktif" atau ketik alamat IP lokal ESP32 terlebih dahulu.');
         return;
       }
 
@@ -382,8 +618,12 @@
 
     function stopLivePreview() {
       isLiveRunning = false;
+      currentLiveReading = null;
       if (livePollTimer) clearInterval(livePollTimer);
       livePollTimer = null;
+
+      resetGauges();
+      document.getElementById('saveToDbBtn').disabled = true;
 
       const toggleBtn = document.getElementById('toggleLiveBtn');
       toggleBtn.textContent = 'Mulai Live';
@@ -431,7 +671,7 @@
         } else {
           const savedTime = formatDateTimeParts(data.data.created_at).time;
           statusMsg.innerHTML = `<span class="text-emerald-400">✓ Tersimpan (${currentLiveReading.temperature.toFixed(1)}°C / ${currentLiveReading.humidity.toFixed(1)}%) pukul ${savedTime}</span>`;
-          await fetchData(); // Langsung perbarui grafik & tabel database
+          await fetchData();
         }
       } catch (err) {
         statusMsg.innerHTML = `<span class="text-rose-400">Error koneksi ke server</span>`;

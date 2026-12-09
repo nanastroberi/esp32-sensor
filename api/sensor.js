@@ -17,6 +17,11 @@ function verifyToken(token, secret) {
   return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
 }
 
+async function cleanupExpiredIps() {
+  const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  await supabase.from('device_ips').delete().lt('created_at', cutoff24h);
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -24,7 +29,9 @@ module.exports = async (req, res) => {
 
   if (req.method === 'OPTIONS') return res.status(200).end();
 
-  // 1. Simpan data sensor ke database (bisa via tombol Dashboard atau API Key)
+  // =========================================================================
+  // 1. POST: Bisa berupa laporan IP dari ESP32 ATAU simpan hasil sensor
+  // =========================================================================
   if (req.method === 'POST') {
     const apiKey = req.headers['x-api-key'];
     const authHeader = req.headers.authorization || '';
@@ -37,9 +44,35 @@ module.exports = async (req, res) => {
       return res.status(401).json({ error: 'Unauthorized: Sesi habis atau API Key tidak valid.' });
     }
 
-    const { temperature, humidity } = req.body || {};
-    const temp = parseFloat(temperature);
-    const hum = parseFloat(humidity);
+    const body = req.body || {};
+
+    // A. Jika payload berisi ip_address (dari ESP32 saat connect WiFi)
+    if (body.ip_address) {
+      if (!isValidApiKey) {
+        return res.status(401).json({ error: 'Hanya device dengan API_SECRET yang dapat mendaftarkan IP.' });
+      }
+
+      const cleanIp = String(body.ip_address).trim();
+      const ipv4Regex = /^(\d{1,3}\.){3}\d{1,3}$/;
+      if (!ipv4Regex.test(cleanIp)) {
+        return res.status(400).json({ error: 'Format IPv4 tidak valid.' });
+      }
+
+      await cleanupExpiredIps();
+
+      const { data, error } = await supabase
+        .from('device_ips')
+        .insert([{ ip_address: cleanIp }])
+        .select()
+        .single();
+
+      if (error) return res.status(500).json({ error: error.message });
+      return res.status(201).json({ status: 'ip_recorded', data });
+    }
+
+    // B. Jika payload berisi temperature & humidity (dari tombol Simpan di Web)
+    const temp = parseFloat(body.temperature);
+    const hum = parseFloat(body.humidity);
 
     if (isNaN(temp) || isNaN(hum)) {
       return res.status(400).json({ error: 'Nilai suhu atau kelembapan tidak valid.' });
@@ -55,7 +88,9 @@ module.exports = async (req, res) => {
     return res.status(201).json({ status: 'recorded', data });
   }
 
-  // 2. Ambil data / Ping DB dari Web Dashboard
+  // =========================================================================
+  // 2. GET: Ambil IP aktif terakhir, Ping DB, atau Histori Sensor
+  // =========================================================================
   if (req.method === 'GET') {
     const authHeader = req.headers.authorization || '';
     const token = authHeader.replace('Bearer ', '');
@@ -64,6 +99,21 @@ module.exports = async (req, res) => {
       return res.status(401).json({ error: 'Sesi habis atau belum login.' });
     }
 
+    // Ambil IP lokal ESP32 aktif terakhir (< 24 jam)
+    if (req.query.action === 'get_ip') {
+      await cleanupExpiredIps();
+
+      const { data, error } = await supabase
+        .from('device_ips')
+        .select('id, ip_address, created_at')
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (error) return res.status(500).json({ error: error.message });
+      return res.status(200).json({ device: data && data.length > 0 ? data[0] : null });
+    }
+
+    // Debug Mode: Ping Database
     if (req.query.action === 'ping') {
       if (process.env.DEBUG_MODE !== '1') {
         return res.status(403).json({ error: 'DEBUG_MODE tidak aktif. Set DEBUG_MODE=1 di Vercel.' });
@@ -92,6 +142,7 @@ module.exports = async (req, res) => {
       });
     }
 
+    // Ambil histori rekaman sensor
     const limit = Math.min(parseInt(req.query.limit) || 50, 1000);
     const { data, error } = await supabase
       .from('sensor_logs')
