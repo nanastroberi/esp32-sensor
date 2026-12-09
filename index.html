@@ -46,12 +46,9 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
       <div>
         <h1 class="text-2xl font-bold tracking-tight">ESP32 Sensor Monitor</h1>
-        <p class="text-sm text-slate-400">DHT11 Telemetry & Data Logger</p>
+        <p class="text-sm text-slate-400">Live Local Preview & Manual Database Recorder</p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
-        <span id="statusBadge" class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-400">
-          Menghubungkan...
-        </span>
         <select id="limitSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm">
           <option value="30">30 data terakhir</option>
           <option value="100" selected>100 data terakhir</option>
@@ -89,18 +86,82 @@
       </div>
     </div>
 
-    <!-- Live Cards -->
+    <!-- LIVE PREVIEW PANEL (WIFI LOKAL) -->
+    <div class="bg-gradient-to-br from-slate-900 to-slate-900/70 border border-sky-500/30 rounded-2xl p-5 space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h2 class="text-base font-bold text-white">Live Preview Sensor (WiFi Lokal)</h2>
+            <span id="liveBadge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-400">
+              ● Standby
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">
+            Masukkan IP ESP32 yang tampil di layar OLED (pastikan laptop & alat di WiFi yang sama).
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            id="espIpInput"
+            type="text"
+            placeholder="Contoh: 192.168.1.45"
+            class="bg-slate-950 border border-slate-700 focus:border-sky-500 focus:outline-none rounded-lg px-3 py-1.5 text-sm font-mono w-44"
+          />
+          <button
+            id="toggleLiveBtn"
+            type="button"
+            class="bg-sky-600 hover:bg-sky-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition"
+          >
+            Mulai Live
+          </button>
+        </div>
+      </div>
+
+      <!-- Nilai Sensor Realtime + Tombol Simpan ke DB -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs uppercase tracking-wider text-slate-400">Suhu Realtime</p>
+          <p id="liveTempVal" class="text-3xl font-bold text-orange-400 mt-1">-- °C</p>
+        </div>
+
+        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs uppercase tracking-wider text-slate-400">Kelembapan Realtime</p>
+          <p id="liveHumVal" class="text-3xl font-bold text-sky-400 mt-1">-- %</p>
+        </div>
+
+        <div class="flex flex-col justify-center gap-2">
+          <button
+            id="saveToDbBtn"
+            type="button"
+            disabled
+            class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-semibold py-3 px-4 rounded-xl text-sm transition shadow-lg"
+          >
+            Simpan Hasil Ke Database
+          </button>
+          <p id="saveStatusMsg" class="text-xs text-center text-slate-400">
+            Aktifkan Live Preview untuk mulai merekam
+          </p>
+        </div>
+      </div>
+
+      <p id="liveErrorHint" class="text-xs text-amber-300/90 bg-amber-950/30 border border-amber-500/20 rounded-lg px-3 py-2 hidden">
+        Gagal menjangkau ESP32. Pastikan IP benar, satu jaringan WiFi, dan izinkan <strong>Insecure content</strong> di pengaturan situs browser (karena Vercel HTTPS mengakses IP lokal HTTP).
+      </p>
+    </div>
+
+    <!-- Ringkasan Data Tersimpan di Database -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-        <p class="text-xs uppercase tracking-wider text-slate-400">Suhu Terkini</p>
-        <p id="tempVal" class="text-4xl font-bold text-orange-400 mt-2">-- °C</p>
+        <p class="text-xs uppercase tracking-wider text-slate-400">Suhu Tersimpan Terakhir</p>
+        <p id="tempVal" class="text-3xl font-bold text-orange-400/90 mt-2">-- °C</p>
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-        <p class="text-xs uppercase tracking-wider text-slate-400">Kelembapan Terkini</p>
-        <p id="humVal" class="text-4xl font-bold text-sky-400 mt-2">-- %</p>
+        <p class="text-xs uppercase tracking-wider text-slate-400">Kelembapan Tersimpan Terakhir</p>
+        <p id="humVal" class="text-3xl font-bold text-sky-400/90 mt-2">-- %</p>
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-        <p class="text-xs uppercase tracking-wider text-slate-400">Update Terakhir</p>
+        <p class="text-xs uppercase tracking-wider text-slate-400">Terakhir Disimpan ke DB</p>
         <div id="lastUpdate" class="mt-2">
           <p class="text-base font-semibold text-slate-200">--</p>
           <p class="text-sm font-mono text-slate-300">--:--:--</p>
@@ -111,12 +172,21 @@
 
     <!-- Chart -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-      <div class="flex items-center justify-between mb-4">
-        <h2 class="font-semibold text-slate-200">Grafik Suhu & Kelembapan</h2>
-        <label class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
-          <input id="autoRefresh" type="checkbox" class="accent-sky-500" />
-          Auto-refresh (5 dtk)
-        </label>
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <h2 class="font-semibold text-slate-200">Grafik Rekaman Database</h2>
+        <div class="flex items-center gap-3">
+          <button
+            id="manualRefreshBtn"
+            type="button"
+            class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded-md text-xs font-medium transition"
+          >
+            Refresh DB
+          </button>
+          <label class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+            <input id="autoRefresh" type="checkbox" class="accent-sky-500" />
+            Auto-refresh DB (5 dtk)
+          </label>
+        </div>
       </div>
       <div class="h-72">
         <canvas id="sensorChart"></canvas>
@@ -126,7 +196,7 @@
     <!-- Data Table -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
       <div class="px-5 py-3 border-b border-slate-800 font-semibold text-slate-200">
-        Riwayat Rekaman Data
+        Riwayat Rekaman Database
       </div>
       <div class="overflow-x-auto max-h-80 overflow-y-auto">
         <table class="w-full text-left text-sm">
@@ -145,15 +215,19 @@
 
   <script>
     const TOKEN_KEY = 'esp32_dash_token';
+    const IP_STORAGE_KEY = 'esp32_local_ip';
     const BULAN_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
     let latestRecords = [];
-    let pollTimer = null;
+    let dbPollTimer = null;
+    let livePollTimer = null;
+    let isLiveRunning = false;
+    let currentLiveReading = null;
 
     const loginScreen = document.getElementById('loginScreen');
     const dashboardScreen = document.getElementById('dashboardScreen');
     const debugPanel = document.getElementById('debugPanel');
 
-    // Helper format tanggal & Jam:Menit:Detik dengan titik dua
     function formatDateTimeParts(iso) {
       const d = new Date(iso);
       const day = String(d.getDate()).padStart(2, '0');
@@ -213,7 +287,8 @@
 
     function showLogin(errorMsg = '') {
       localStorage.removeItem(TOKEN_KEY);
-      if (pollTimer) clearInterval(pollTimer);
+      if (dbPollTimer) clearInterval(dbPollTimer);
+      stopLivePreview();
       dashboardScreen.classList.add('hidden');
       loginScreen.classList.remove('hidden');
 
@@ -236,13 +311,137 @@
         debugPanel.classList.add('hidden');
       }
 
+      const savedIp = localStorage.getItem(IP_STORAGE_KEY);
+      if (savedIp) {
+        document.getElementById('espIpInput').value = savedIp;
+      }
+
       fetchData();
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(() => {
+      if (dbPollTimer) clearInterval(dbPollTimer);
+      dbPollTimer = setInterval(() => {
         if (document.getElementById('autoRefresh').checked) fetchData();
       }, 5000);
     }
 
+    // --- LIVE PREVIEW LOKAL WIFI ---
+    async function pollLocalEsp32() {
+      const rawIp = document.getElementById('espIpInput').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      if (!rawIp) return;
+
+      const liveBadge = document.getElementById('liveBadge');
+      const saveBtn = document.getElementById('saveToDbBtn');
+      const errorHint = document.getElementById('liveErrorHint');
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2000);
+
+        const res = await fetch(`http://${rawIp}/live`, { signal: controller.signal });
+        clearTimeout(timeoutId);
+
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        const temp = parseFloat(data.temperature);
+        const hum = parseFloat(data.humidity);
+        if (isNaN(temp) || isNaN(hum)) throw new Error('Data sensor tidak valid');
+
+        currentLiveReading = { temperature: temp, humidity: hum };
+        document.getElementById('liveTempVal').textContent = `${temp.toFixed(1)} °C`;
+        document.getElementById('liveHumVal').textContent = `${hum.toFixed(1)} %`;
+
+        liveBadge.textContent = '● Live Lokal Aktif';
+        liveBadge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-400';
+        saveBtn.disabled = false;
+        errorHint.classList.add('hidden');
+      } catch (err) {
+        liveBadge.textContent = '● Gagal Terhubung';
+        liveBadge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400';
+        errorHint.classList.remove('hidden');
+      }
+    }
+
+    function startLivePreview() {
+      const ipInput = document.getElementById('espIpInput').value.trim();
+      if (!ipInput) {
+        alert('Masukkan alamat IP lokal ESP32 terlebih dahulu (lihat di layar OLED).');
+        return;
+      }
+
+      localStorage.setItem(IP_STORAGE_KEY, ipInput);
+      isLiveRunning = true;
+
+      const toggleBtn = document.getElementById('toggleLiveBtn');
+      toggleBtn.textContent = 'Hentikan Live';
+      toggleBtn.className = 'bg-rose-600 hover:bg-rose-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition';
+      document.getElementById('saveStatusMsg').textContent = 'Siap disimpan kapan saja';
+
+      pollLocalEsp32();
+      livePollTimer = setInterval(pollLocalEsp32, 1500);
+    }
+
+    function stopLivePreview() {
+      isLiveRunning = false;
+      if (livePollTimer) clearInterval(livePollTimer);
+      livePollTimer = null;
+
+      const toggleBtn = document.getElementById('toggleLiveBtn');
+      toggleBtn.textContent = 'Mulai Live';
+      toggleBtn.className = 'bg-sky-600 hover:bg-sky-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition';
+
+      const liveBadge = document.getElementById('liveBadge');
+      liveBadge.textContent = '● Standby';
+      liveBadge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-400';
+    }
+
+    document.getElementById('toggleLiveBtn').addEventListener('click', () => {
+      if (isLiveRunning) {
+        stopLivePreview();
+      } else {
+        startLivePreview();
+      }
+    });
+
+    // --- SIMPAN HASIL LIVE KE DATABASE ---
+    document.getElementById('saveToDbBtn').addEventListener('click', async () => {
+      if (!currentLiveReading) return;
+
+      const token = localStorage.getItem(TOKEN_KEY);
+      const btn = document.getElementById('saveToDbBtn');
+      const statusMsg = document.getElementById('saveStatusMsg');
+
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan...';
+
+      try {
+        const res = await fetch('/api/sensor', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify(currentLiveReading)
+        });
+
+        if (res.status === 401) return showLogin('Sesi berakhir, silakan login ulang.');
+        const data = await res.json();
+
+        if (!res.ok) {
+          statusMsg.innerHTML = `<span class="text-rose-400">Gagal: ${data.error}</span>`;
+        } else {
+          const savedTime = formatDateTimeParts(data.data.created_at).time;
+          statusMsg.innerHTML = `<span class="text-emerald-400">✓ Tersimpan (${currentLiveReading.temperature.toFixed(1)}°C / ${currentLiveReading.humidity.toFixed(1)}%) pukul ${savedTime}</span>`;
+          await fetchData(); // Langsung perbarui grafik & tabel database
+        }
+      } catch (err) {
+        statusMsg.innerHTML = `<span class="text-rose-400">Error koneksi ke server</span>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Simpan Hasil Ke Database';
+      }
+    });
+
+    // --- AUTH & DATABASE FETCH ---
     async function checkExistingSession() {
       const token = localStorage.getItem(TOKEN_KEY);
       if (!token) return showLogin();
@@ -291,7 +490,6 @@
 
     document.getElementById('logoutBtn').addEventListener('click', () => showLogin());
 
-    // Debug Mode: Ping Database
     document.getElementById('pingDbBtn').addEventListener('click', async () => {
       const token = localStorage.getItem(TOKEN_KEY);
       const btn = document.getElementById('pingDbBtn');
@@ -345,7 +543,7 @@
         latestRecords = json.data || [];
 
         if (latestRecords.length === 0) {
-          document.getElementById('statusBadge').textContent = 'Belum Ada Data';
+          document.getElementById('recordCount').textContent = 'Belum ada data tersimpan';
           return;
         }
 
@@ -360,17 +558,6 @@
         `;
         document.getElementById('recordCount').textContent = `${latestRecords.length} data ditampilkan`;
 
-        const ageMs = Date.now() - new Date(newest.created_at).getTime();
-        const badge = document.getElementById('statusBadge');
-        if (ageMs < 30000) {
-          badge.textContent = '● Device Online';
-          badge.className = 'px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-400';
-        } else {
-          badge.textContent = '● Device Offline';
-          badge.className = 'px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400';
-        }
-
-        // Sumbu-X Chart: Baris 1 = Tanggal, Baris 2 = Jam:Menit:Detik
         const chronological = [...latestRecords].reverse();
         chart.data.labels = chronological.map(r => {
           const dt = formatDateTimeParts(r.created_at);
@@ -380,7 +567,6 @@
         chart.data.datasets[1].data = chronological.map(r => r.humidity);
         chart.update('none');
 
-        // Tabel Riwayat: Baris 1 = Tanggal, Baris 2 = Jam:Menit:Detik
         const tbody = document.getElementById('logTableBody');
         tbody.innerHTML = latestRecords.map(r => {
           const dt = formatDateTimeParts(r.created_at);
@@ -415,7 +601,19 @@
 
     document.getElementById('limitSelect').addEventListener('change', fetchData);
 
-    // Jalankan pengecekan login saat halaman dibuka
+    document.getElementById('manualRefreshBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('manualRefreshBtn');
+      btn.disabled = true;
+      btn.textContent = 'Memuat...';
+      await fetchData();
+      btn.disabled = false;
+      btn.textContent = 'Refresh DB';
+    });
+
+    document.getElementById('autoRefresh').addEventListener('change', (e) => {
+      if (e.target.checked) fetchData();
+    });
+
     checkExistingSession();
   </script>
 </body>

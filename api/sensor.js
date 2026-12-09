@@ -24,11 +24,17 @@ module.exports = async (req, res) => {
 
   if (req.method === 'OPTIONS') return res.status(200).end();
 
-  // 1. ESP32 mengirim data sensor (tetap memakai API_SECRET)
+  // 1. Simpan data sensor ke database (bisa via tombol Dashboard atau API Key)
   if (req.method === 'POST') {
     const apiKey = req.headers['x-api-key'];
-    if (!apiKey || apiKey !== process.env.API_SECRET) {
-      return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.replace('Bearer ', '');
+
+    const isValidApiKey = Boolean(apiKey && apiKey === process.env.API_SECRET);
+    const isValidUser = verifyToken(token, process.env.DASHBOARD_PASSWORD);
+
+    if (!isValidApiKey && !isValidUser) {
+      return res.status(401).json({ error: 'Unauthorized: Sesi habis atau API Key tidak valid.' });
     }
 
     const { temperature, humidity } = req.body || {};
@@ -36,7 +42,7 @@ module.exports = async (req, res) => {
     const hum = parseFloat(humidity);
 
     if (isNaN(temp) || isNaN(hum)) {
-      return res.status(400).json({ error: 'Invalid temperature or humidity value' });
+      return res.status(400).json({ error: 'Nilai suhu atau kelembapan tidak valid.' });
     }
 
     const { data, error } = await supabase
@@ -49,7 +55,7 @@ module.exports = async (req, res) => {
     return res.status(201).json({ status: 'recorded', data });
   }
 
-  // 2. Request dari Web Dashboard (Wajib login)
+  // 2. Ambil data / Ping DB dari Web Dashboard
   if (req.method === 'GET') {
     const authHeader = req.headers.authorization || '';
     const token = authHeader.replace('Bearer ', '');
@@ -58,7 +64,6 @@ module.exports = async (req, res) => {
       return res.status(401).json({ error: 'Sesi habis atau belum login.' });
     }
 
-    // Mode Debug: Ping Database Supabase
     if (req.query.action === 'ping') {
       if (process.env.DEBUG_MODE !== '1') {
         return res.status(403).json({ error: 'DEBUG_MODE tidak aktif. Set DEBUG_MODE=1 di Vercel.' });
@@ -75,7 +80,6 @@ module.exports = async (req, res) => {
           ok: false,
           latencyMs,
           error: error.message,
-          hint: error.hint || 'Periksa SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, atau nama tabel sensor_logs.',
           checkedAt: new Date().toISOString()
         });
       }
@@ -88,7 +92,6 @@ module.exports = async (req, res) => {
       });
     }
 
-    // Ambil histori data sensor
     const limit = Math.min(parseInt(req.query.limit) || 50, 1000);
     const { data, error } = await supabase
       .from('sensor_logs')
