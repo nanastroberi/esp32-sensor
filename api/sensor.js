@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
 const supabase = createClient(
@@ -5,16 +6,25 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY
 );
 
+function verifyToken(token, secret) {
+  if (!token || !secret || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  if (Date.now() > Number(payload)) return false;
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  if (sig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-api-key, Authorization');
 
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
+  if (req.method === 'OPTIONS') return res.status(200).end();
 
-  // ESP32 mengirim data sensor
+  // 1. ESP32 mengirim data sensor (tetap memakai API_SECRET)
   if (req.method === 'POST') {
     const apiKey = req.headers['x-api-key'];
     if (!apiKey || apiKey !== process.env.API_SECRET) {
@@ -35,27 +45,58 @@ module.exports = async (req, res) => {
       .select()
       .single();
 
-    if (error) {
-      return res.status(500).json({ error: error.message });
-    }
-
+    if (error) return res.status(500).json({ error: error.message });
     return res.status(201).json({ status: 'recorded', data });
   }
 
-  // Dashboard mengambil data monitoring & histori
+  // 2. Request dari Web Dashboard (Wajib login)
   if (req.method === 'GET') {
-    const limit = Math.min(parseInt(req.query.limit) || 50, 1000);
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.replace('Bearer ', '');
 
+    if (!verifyToken(token, process.env.DASHBOARD_PASSWORD)) {
+      return res.status(401).json({ error: 'Sesi habis atau belum login.' });
+    }
+
+    // Mode Debug: Ping Database Supabase
+    if (req.query.action === 'ping') {
+      if (process.env.DEBUG_MODE !== '1') {
+        return res.status(403).json({ error: 'DEBUG_MODE tidak aktif. Set DEBUG_MODE=1 di Vercel.' });
+      }
+
+      const startTime = Date.now();
+      const { count, error } = await supabase
+        .from('sensor_logs')
+        .select('*', { count: 'exact', head: true });
+      const latencyMs = Date.now() - startTime;
+
+      if (error) {
+        return res.status(200).json({
+          ok: false,
+          latencyMs,
+          error: error.message,
+          hint: error.hint || 'Periksa SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, atau nama tabel sensor_logs.',
+          checkedAt: new Date().toISOString()
+        });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        latencyMs,
+        totalRecords: count ?? 0,
+        checkedAt: new Date().toISOString()
+      });
+    }
+
+    // Ambil histori data sensor
+    const limit = Math.min(parseInt(req.query.limit) || 50, 1000);
     const { data, error } = await supabase
       .from('sensor_logs')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(limit);
 
-    if (error) {
-      return res.status(500).json({ error: error.message });
-    }
-
+    if (error) return res.status(500).json({ error: error.message });
     return res.status(200).json({ count: data.length, data });
   }
 

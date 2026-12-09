@@ -8,7 +8,40 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
-  <div class="max-w-6xl mx-auto space-y-6">
+
+  <!-- SCREEN 1: LOGIN -->
+  <div id="loginScreen" class="min-h-[85vh] flex items-center justify-center">
+    <form id="loginForm" class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5 shadow-xl">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">ESP32 Sensor Monitor</h1>
+        <p class="text-xs text-slate-400 mt-1">Masukkan password dashboard untuk melihat data</p>
+      </div>
+
+      <div class="space-y-2">
+        <label for="passwordInput" class="block text-xs font-medium text-slate-300">Password</label>
+        <input
+          id="passwordInput"
+          type="password"
+          required
+          placeholder="••••••••"
+          class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 focus:outline-none rounded-lg px-3.5 py-2.5 text-sm"
+        />
+      </div>
+
+      <p id="loginError" class="text-xs text-rose-400 hidden"></p>
+
+      <button
+        id="loginBtn"
+        type="submit"
+        class="w-full bg-sky-600 hover:bg-sky-500 text-white font-medium py-2.5 rounded-lg text-sm transition"
+      >
+        Masuk Dashboard
+      </button>
+    </form>
+  </div>
+
+  <!-- SCREEN 2: DASHBOARD -->
+  <div id="dashboardScreen" class="max-w-6xl mx-auto space-y-6 hidden">
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
       <div>
@@ -26,6 +59,32 @@
         </select>
         <button id="exportBtn" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition">
           Export CSV
+        </button>
+        <button id="logoutBtn" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-sm transition">
+          Keluar
+        </button>
+      </div>
+    </div>
+
+    <!-- DEBUG PANEL (Hanya muncul jika DEBUG_MODE=1 di Vercel) -->
+    <div id="debugPanel" class="bg-amber-950/30 border border-amber-500/40 rounded-xl p-4 hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 rounded">
+              DEBUG_MODE = 1
+            </span>
+            <h2 class="text-sm font-semibold text-amber-200">Database Health Check (Supabase)</h2>
+          </div>
+          <p id="debugResult" class="text-xs text-slate-300 mt-1.5">
+            Klik tombol di samping untuk mengetes koneksi langsung ke database.
+          </p>
+        </div>
+        <button
+          id="pingDbBtn"
+          class="bg-amber-600 hover:bg-amber-500 text-slate-950 font-semibold px-4 py-2 rounded-lg text-xs transition shrink-0"
+        >
+          Ping Database
         </button>
       </div>
     </div>
@@ -82,9 +141,15 @@
   </div>
 
   <script>
+    const TOKEN_KEY = 'esp32_dash_token';
     let latestRecords = [];
-    const ctx = document.getElementById('sensorChart').getContext('2d');
+    let pollTimer = null;
 
+    const loginScreen = document.getElementById('loginScreen');
+    const dashboardScreen = document.getElementById('dashboardScreen');
+    const debugPanel = document.getElementById('debugPanel');
+
+    const ctx = document.getElementById('sensorChart').getContext('2d');
     const chart = new Chart(ctx, {
       type: 'line',
       data: {
@@ -115,15 +180,127 @@
         plugins: { legend: { labels: { color: '#cbd5e1' } } },
         scales: {
           x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { color: '#1e293b' } },
-          y: {
-            type: 'linear', position: 'left',
-            ticks: { color: '#fb923c' }, grid: { color: '#1e293b' }
-          },
-          y1: {
-            type: 'linear', position: 'right',
-            ticks: { color: '#38bdf8' }, grid: { drawOnChartArea: false }
-          }
+          y: { type: 'linear', position: 'left', ticks: { color: '#fb923c' }, grid: { color: '#1e293b' } },
+          y1: { type: 'linear', position: 'right', ticks: { color: '#38bdf8' }, grid: { drawOnChartArea: false } }
         }
+      }
+    });
+
+    function showLogin(errorMsg = '') {
+      localStorage.removeItem(TOKEN_KEY);
+      if (pollTimer) clearInterval(pollTimer);
+      dashboardScreen.classList.add('hidden');
+      loginScreen.classList.remove('hidden');
+
+      const errEl = document.getElementById('loginError');
+      if (errorMsg) {
+        errEl.textContent = errorMsg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    }
+
+    function enterDashboard(debugMode) {
+      loginScreen.classList.add('hidden');
+      dashboardScreen.classList.remove('hidden');
+
+      if (debugMode) {
+        debugPanel.classList.remove('hidden');
+      } else {
+        debugPanel.classList.add('hidden');
+      }
+
+      fetchData();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => {
+        if (document.getElementById('autoRefresh').checked) fetchData();
+      }, 5000);
+    }
+
+    async function checkExistingSession() {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (!token) return showLogin();
+
+      try {
+        const res = await fetch('/api/auth', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) return showLogin();
+        const data = await res.json();
+        enterDashboard(Boolean(data.debugMode));
+      } catch {
+        showLogin();
+      }
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('loginBtn');
+      const password = document.getElementById('passwordInput').value;
+      btn.disabled = true;
+      btn.textContent = 'Memeriksa...';
+
+      try {
+        const res = await fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showLogin(data.error || 'Password salah.');
+        } else {
+          localStorage.setItem(TOKEN_KEY, data.token);
+          document.getElementById('passwordInput').value = '';
+          enterDashboard(Boolean(data.debugMode));
+        }
+      } catch {
+        showLogin('Gagal terhubung ke server.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Masuk Dashboard';
+      }
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', () => showLogin());
+
+    // Debug Mode: Ping Database
+    document.getElementById('pingDbBtn').addEventListener('click', async () => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const btn = document.getElementById('pingDbBtn');
+      const resultEl = document.getElementById('debugResult');
+
+      btn.disabled = true;
+      btn.textContent = 'Mengecek...';
+      resultEl.innerHTML = '<span class="text-amber-300">Menghubungi database Supabase...</span>';
+
+      try {
+        const res = await fetch('/api/sensor?action=ping', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.status === 401) return showLogin('Sesi login berakhir.');
+
+        const data = await res.json();
+        if (data.ok) {
+          resultEl.innerHTML = `
+            <span class="text-emerald-400 font-semibold">● DATABASE AKTIF</span> —
+            Latensi: <strong class="text-white">${data.latencyMs} ms</strong> |
+            Total rekaman di tabel: <strong class="text-white">${data.totalRecords} baris</strong>
+            <span class="text-slate-400">(${new Date(data.checkedAt).toLocaleTimeString('id-ID')})</span>
+          `;
+        } else {
+          resultEl.innerHTML = `
+            <span class="text-rose-400 font-semibold">● DATABASE ERROR</span> (${data.latencyMs || 0} ms) —
+            <span class="text-rose-300">${data.error}</span>
+          `;
+        }
+      } catch (err) {
+        resultEl.innerHTML = `<span class="text-rose-400 font-semibold">● GAGAL REQUEST:</span> ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Ping Database';
       }
     });
 
@@ -134,9 +311,16 @@
     }
 
     async function fetchData() {
+      const token = localStorage.getItem(TOKEN_KEY);
       const limit = document.getElementById('limitSelect').value;
+
       try {
-        const res = await fetch(`/api/sensor?limit=${limit}`);
+        const res = await fetch(`/api/sensor?limit=${limit}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+
+        if (res.status === 401) return showLogin('Sesi berakhir, silakan login ulang.');
+
         const json = await res.json();
         latestRecords = json.data || [];
 
@@ -151,7 +335,6 @@
         document.getElementById('lastUpdate').textContent = formatTime(newest.created_at);
         document.getElementById('recordCount').textContent = `${latestRecords.length} data ditampilkan`;
 
-        // Anggap Online jika data terakhir masuk < 30 detik lalu
         const ageMs = Date.now() - new Date(newest.created_at).getTime();
         const badge = document.getElementById('statusBadge');
         if (ageMs < 30000) {
@@ -162,7 +345,6 @@
           badge.className = 'px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400';
         }
 
-        // Update Chart (urutkan dari terlama -> terbaru untuk sumbu X)
         const chronological = [...latestRecords].reverse();
         chart.data.labels = chronological.map(r =>
           new Date(r.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -171,7 +353,6 @@
         chart.data.datasets[1].data = chronological.map(r => r.humidity);
         chart.update('none');
 
-        // Update Table (terbaru di atas)
         const tbody = document.getElementById('logTableBody');
         tbody.innerHTML = latestRecords.map(r => `
           <tr class="hover:bg-slate-800/40">
@@ -200,10 +381,8 @@
 
     document.getElementById('limitSelect').addEventListener('change', fetchData);
 
-    fetchData();
-    setInterval(() => {
-      if (document.getElementById('autoRefresh').checked) fetchData();
-    }, 5000);
+    // Jalankan pengecekan login saat halaman dibuka
+    checkExistingSession();
   </script>
 </body>
 </html>
