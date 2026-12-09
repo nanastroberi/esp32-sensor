@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32 DHT11 Monitor & Recorder</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
+  <div class="max-w-6xl mx-auto space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight">ESP32 Sensor Monitor</h1>
+        <p class="text-sm text-slate-400">DHT11 Telemetry & Data Logger</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <span id="statusBadge" class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-400">
+          Menghubungkan...
+        </span>
+        <select id="limitSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm">
+          <option value="30">30 data terakhir</option>
+          <option value="100" selected>100 data terakhir</option>
+          <option value="500">500 data terakhir</option>
+        </select>
+        <button id="exportBtn" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition">
+          Export CSV
+        </button>
+      </div>
+    </div>
+
+    <!-- Live Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Suhu Terkini</p>
+        <p id="tempVal" class="text-4xl font-bold text-orange-400 mt-2">-- °C</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Kelembapan Terkini</p>
+        <p id="humVal" class="text-4xl font-bold text-sky-400 mt-2">-- %</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Update Terakhir</p>
+        <p id="lastUpdate" class="text-lg font-semibold text-slate-200 mt-3">--</p>
+        <p id="recordCount" class="text-xs text-slate-400 mt-1">0 data ditampilkan</p>
+      </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="font-semibold text-slate-200">Grafik Suhu & Kelembapan</h2>
+        <label class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+          <input id="autoRefresh" type="checkbox" checked class="accent-sky-500" />
+          Auto-refresh (5 dtk)
+        </label>
+      </div>
+      <div class="h-72">
+        <canvas id="sensorChart"></canvas>
+      </div>
+    </div>
+
+    <!-- Data Table -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+      <div class="px-5 py-3 border-b border-slate-800 font-semibold text-slate-200">
+        Riwayat Rekaman Data
+      </div>
+      <div class="overflow-x-auto max-h-80 overflow-y-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-slate-950/60 text-slate-400 sticky top-0">
+            <tr>
+              <th class="px-5 py-3">Waktu</th>
+              <th class="px-5 py-3">Suhu (°C)</th>
+              <th class="px-5 py-3">Kelembapan (%)</th>
+            </tr>
+          </thead>
+          <tbody id="logTableBody" class="divide-y divide-slate-800"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let latestRecords = [];
+    const ctx = document.getElementById('sensorChart').getContext('2d');
+
+    const chart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Suhu (°C)',
+            data: [],
+            borderColor: '#fb923c',
+            backgroundColor: 'rgba(251, 146, 60, 0.1)',
+            tension: 0.3,
+            yAxisID: 'y'
+          },
+          {
+            label: 'Kelembapan (%)',
+            data: [],
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.1)',
+            tension: 0.3,
+            yAxisID: 'y1'
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { labels: { color: '#cbd5e1' } } },
+        scales: {
+          x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { color: '#1e293b' } },
+          y: {
+            type: 'linear', position: 'left',
+            ticks: { color: '#fb923c' }, grid: { color: '#1e293b' }
+          },
+          y1: {
+            type: 'linear', position: 'right',
+            ticks: { color: '#38bdf8' }, grid: { drawOnChartArea: false }
+          }
+        }
+      }
+    });
+
+    function formatTime(iso) {
+      return new Date(iso).toLocaleString('id-ID', {
+        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'
+      });
+    }
+
+    async function fetchData() {
+      const limit = document.getElementById('limitSelect').value;
+      try {
+        const res = await fetch(`/api/sensor?limit=${limit}`);
+        const json = await res.json();
+        latestRecords = json.data || [];
+
+        if (latestRecords.length === 0) {
+          document.getElementById('statusBadge').textContent = 'Belum Ada Data';
+          return;
+        }
+
+        const newest = latestRecords[0];
+        document.getElementById('tempVal').textContent = `${newest.temperature.toFixed(1)} °C`;
+        document.getElementById('humVal').textContent = `${newest.humidity.toFixed(1)} %`;
+        document.getElementById('lastUpdate').textContent = formatTime(newest.created_at);
+        document.getElementById('recordCount').textContent = `${latestRecords.length} data ditampilkan`;
+
+        // Anggap Online jika data terakhir masuk < 30 detik lalu
+        const ageMs = Date.now() - new Date(newest.created_at).getTime();
+        const badge = document.getElementById('statusBadge');
+        if (ageMs < 30000) {
+          badge.textContent = '● Device Online';
+          badge.className = 'px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-400';
+        } else {
+          badge.textContent = '● Device Offline';
+          badge.className = 'px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400';
+        }
+
+        // Update Chart (urutkan dari terlama -> terbaru untuk sumbu X)
+        const chronological = [...latestRecords].reverse();
+        chart.data.labels = chronological.map(r =>
+          new Date(r.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        );
+        chart.data.datasets[0].data = chronological.map(r => r.temperature);
+        chart.data.datasets[1].data = chronological.map(r => r.humidity);
+        chart.update('none');
+
+        // Update Table (terbaru di atas)
+        const tbody = document.getElementById('logTableBody');
+        tbody.innerHTML = latestRecords.map(r => `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-5 py-2.5 text-slate-300">${formatTime(r.created_at)}</td>
+            <td class="px-5 py-2.5 text-orange-400 font-medium">${r.temperature.toFixed(1)}</td>
+            <td class="px-5 py-2.5 text-sky-400 font-medium">${r.humidity.toFixed(1)}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error('Gagal mengambil data:', err);
+      }
+    }
+
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      if (!latestRecords.length) return alert('Belum ada data untuk diexport.');
+      const header = 'id,created_at,temperature_c,humidity_pct\n';
+      const rows = latestRecords.map(r => `${r.id},${r.created_at},${r.temperature},${r.humidity}`).join('\n');
+      const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `esp32_dht11_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById('limitSelect').addEventListener('change', fetchData);
+
+    fetchData();
+    setInterval(() => {
+      if (document.getElementById('autoRefresh').checked) fetchData();
+    }, 5000);
+  </script>
+</body>
+</html>
