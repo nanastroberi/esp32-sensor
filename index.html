@@ -101,8 +101,11 @@
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
         <p class="text-xs uppercase tracking-wider text-slate-400">Update Terakhir</p>
-        <p id="lastUpdate" class="text-lg font-semibold text-slate-200 mt-3">--</p>
-        <p id="recordCount" class="text-xs text-slate-400 mt-1">0 data ditampilkan</p>
+        <div id="lastUpdate" class="mt-2">
+          <p class="text-base font-semibold text-slate-200">--</p>
+          <p class="text-sm font-mono text-slate-300">--:--:--</p>
+        </div>
+        <p id="recordCount" class="text-xs text-slate-400 mt-1.5">0 data ditampilkan</p>
       </div>
     </div>
 
@@ -142,12 +145,31 @@
 
   <script>
     const TOKEN_KEY = 'esp32_dash_token';
+    const BULAN_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     let latestRecords = [];
     let pollTimer = null;
 
     const loginScreen = document.getElementById('loginScreen');
     const dashboardScreen = document.getElementById('dashboardScreen');
     const debugPanel = document.getElementById('debugPanel');
+
+    // Helper format tanggal & Jam:Menit:Detik dengan titik dua
+    function formatDateTimeParts(iso) {
+      const d = new Date(iso);
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = BULAN_ID[d.getMonth()];
+      const year = d.getFullYear();
+
+      const hours = String(d.getHours()).padStart(2, '0');
+      const minutes = String(d.getMinutes()).padStart(2, '0');
+      const seconds = String(d.getSeconds()).padStart(2, '0');
+
+      return {
+        dateShort: `${day} ${month}`,
+        dateFull: `${day} ${month} ${year}`,
+        time: `${hours}:${minutes}:${seconds}`
+      };
+    }
 
     const ctx = document.getElementById('sensorChart').getContext('2d');
     const chart = new Chart(ctx, {
@@ -179,7 +201,10 @@
         interaction: { mode: 'index', intersect: false },
         plugins: { legend: { labels: { color: '#cbd5e1' } } },
         scales: {
-          x: { ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { color: '#1e293b' } },
+          x: {
+            ticks: { color: '#94a3b8', maxTicksLimit: 10, maxRotation: 0 },
+            grid: { color: '#1e293b' }
+          },
           y: { type: 'linear', position: 'left', ticks: { color: '#fb923c' }, grid: { color: '#1e293b' } },
           y1: { type: 'linear', position: 'right', ticks: { color: '#38bdf8' }, grid: { drawOnChartArea: false } }
         }
@@ -284,11 +309,12 @@
 
         const data = await res.json();
         if (data.ok) {
+          const checkedDt = formatDateTimeParts(data.checkedAt);
           resultEl.innerHTML = `
             <span class="text-emerald-400 font-semibold">● DATABASE AKTIF</span> —
             Latensi: <strong class="text-white">${data.latencyMs} ms</strong> |
             Total rekaman di tabel: <strong class="text-white">${data.totalRecords} baris</strong>
-            <span class="text-slate-400">(${new Date(data.checkedAt).toLocaleTimeString('id-ID')})</span>
+            <span class="text-slate-400">(${checkedDt.dateFull} ${checkedDt.time})</span>
           `;
         } else {
           resultEl.innerHTML = `
@@ -303,12 +329,6 @@
         btn.textContent = 'Ping Database';
       }
     });
-
-    function formatTime(iso) {
-      return new Date(iso).toLocaleString('id-ID', {
-        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'
-      });
-    }
 
     async function fetchData() {
       const token = localStorage.getItem(TOKEN_KEY);
@@ -330,9 +350,14 @@
         }
 
         const newest = latestRecords[0];
+        const newestDt = formatDateTimeParts(newest.created_at);
+
         document.getElementById('tempVal').textContent = `${newest.temperature.toFixed(1)} °C`;
         document.getElementById('humVal').textContent = `${newest.humidity.toFixed(1)} %`;
-        document.getElementById('lastUpdate').textContent = formatTime(newest.created_at);
+        document.getElementById('lastUpdate').innerHTML = `
+          <p class="text-base font-semibold text-slate-200">${newestDt.dateFull}</p>
+          <p class="text-sm font-mono text-slate-300">${newestDt.time}</p>
+        `;
         document.getElementById('recordCount').textContent = `${latestRecords.length} data ditampilkan`;
 
         const ageMs = Date.now() - new Date(newest.created_at).getTime();
@@ -345,22 +370,31 @@
           badge.className = 'px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400';
         }
 
+        // Sumbu-X Chart: Baris 1 = Tanggal, Baris 2 = Jam:Menit:Detik
         const chronological = [...latestRecords].reverse();
-        chart.data.labels = chronological.map(r =>
-          new Date(r.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-        );
+        chart.data.labels = chronological.map(r => {
+          const dt = formatDateTimeParts(r.created_at);
+          return [dt.dateShort, dt.time];
+        });
         chart.data.datasets[0].data = chronological.map(r => r.temperature);
         chart.data.datasets[1].data = chronological.map(r => r.humidity);
         chart.update('none');
 
+        // Tabel Riwayat: Baris 1 = Tanggal, Baris 2 = Jam:Menit:Detik
         const tbody = document.getElementById('logTableBody');
-        tbody.innerHTML = latestRecords.map(r => `
-          <tr class="hover:bg-slate-800/40">
-            <td class="px-5 py-2.5 text-slate-300">${formatTime(r.created_at)}</td>
-            <td class="px-5 py-2.5 text-orange-400 font-medium">${r.temperature.toFixed(1)}</td>
-            <td class="px-5 py-2.5 text-sky-400 font-medium">${r.humidity.toFixed(1)}</td>
-          </tr>
-        `).join('');
+        tbody.innerHTML = latestRecords.map(r => {
+          const dt = formatDateTimeParts(r.created_at);
+          return `
+            <tr class="hover:bg-slate-800/40">
+              <td class="px-5 py-2.5">
+                <div class="font-medium text-slate-200">${dt.dateFull}</div>
+                <div class="text-xs font-mono text-slate-400">${dt.time}</div>
+              </td>
+              <td class="px-5 py-2.5 text-orange-400 font-medium">${r.temperature.toFixed(1)}</td>
+              <td class="px-5 py-2.5 text-sky-400 font-medium">${r.humidity.toFixed(1)}</td>
+            </tr>
+          `;
+        }).join('');
       } catch (err) {
         console.error('Gagal mengambil data:', err);
       }
